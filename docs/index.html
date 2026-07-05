@@ -133,6 +133,8 @@
   .node-card.expanded .node-header{display:flex; align-items:center; gap:8px; width:100%}
   .node-card.expanded .node-label{font-size:14.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; width:100%}
   .node-card.expanded .node-note{margin-top:0; font-size:14px}
+  .node-weather{font-size:11.5px; color:var(--muted); margin-top:4px; display:flex; gap:6px; flex-wrap:wrap; align-items:center;}
+  .node-weather span{background:var(--surface-2); padding:3px 6px; border-radius:6px;}
   .empty{text-align:center; color:var(--muted); padding:34px 16px; font-size:14px}
   .empty .e{font-size:30px; display:block; margin-bottom:8px; opacity:.7}
 
@@ -193,7 +195,15 @@
   .hint{font-size:12.5px; color:var(--muted); margin:6px 2px 0; line-height:1.5}
   .sec{margin-top:20px; padding-top:18px; border-top:1px solid var(--line)}
   .sec h4{font-size:13px; color:var(--muted); font-weight:600; margin:0 0 11px; letter-spacing:.04em}
-  .pick-grid{display:grid; grid-template-columns:repeat(auto-fill,minmax(56px,1fr)); gap:8px; margin-bottom:8px}
+
+  /* カスタムトグルスイッチ */
+  input.switch{appearance:none; width:44px !important; height:24px !important; padding:0; background:var(--surface-2); border:none; border-radius:12px; position:relative; cursor:pointer; outline:none; transition:background .2s; margin:0; flex-shrink:0}
+  input.switch::after{content:""; position:absolute; top:2px; left:2px; width:20px; height:20px; background:var(--paper); border-radius:50%; transition:transform .2s; box-shadow:var(--shadow)}
+  input.switch:checked{background:var(--accent)}
+  input.switch:checked::after{transform:translateX(20px)}
+
+  /* 絞り込み画面用区切り線 */
+  .filter-hr{border:none; border-top:1px solid var(--line); margin:16px 0; width:100%}
 
   /* ===== カレンダー ===== */
   .cal-header{display:flex; align-items:center; justify-content:space-between; margin:18px 4px 10px}
@@ -388,6 +398,26 @@
     </div>
 
     <div class="sec">
+      <h4>気象情報の記録</h4>
+      <div class="field" style="margin-bottom:8px">
+        <label style="display:flex;align-items:center;gap:10px;font-size:14px;color:var(--ink);cursor:pointer">
+          <input type="checkbox" id="weatherEnable" class="switch" />
+          <span>一緒に天気を記録する</span>
+        </label>
+      </div>
+      <div id="weatherConfigArea" style="display:none; margin-left:8px; border-left:2px solid var(--line); padding-left:14px; margin-bottom:10px">
+        <div class="seg" id="weatherLocSeg" style="margin-bottom:10px">
+          <button data-l="current">常に現在地</button><button data-l="fixed">固定の場所</button>
+        </div>
+        <div id="weatherFixedArea" style="font-size:12.5px; color:var(--muted)">
+          <div id="weatherFixedLbl">設定されていません</div>
+          <button class="btn btn-ghost" id="weatherSetFixedBtn" style="padding:6px 12px; font-size:12px; margin-top:6px; width:auto; min-width:120px">現在地から設定</button>
+        </div>
+      </div>
+      <p class="hint" style="margin-top:10px">Weather data by <a href="https://open-meteo.com/" target="_blank" rel="noopener" style="color:inherit">Open-Meteo.com</a>, licensed under <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener" style="color:inherit">CC BY 4.0</a>. 気圧の傾向は取得データを元にアプリ側で独自に算出しています。</p>
+    </div>
+
+    <div class="sec">
       <h4>記録パレット</h4>
       <div class="pal-edit" id="palEdit"></div>
       <p class="hint">左の枠に絵文字、右にラベル。↑↓で並べ替え。あなた専用の記録項目に作り替えてください。</p>
@@ -425,7 +455,8 @@
 
     <div class="sec">
       <h4>このアプリについて</h4>
-      <p class="hint">「いとつむぎ」— 一日のかけらを綴る記録帳。データはこの端末の中だけに保存されます（外部送信なし）。機種変更や消去に備えて、ときどき書き出しでバックアップを。</p>
+      <p class="hint">「いとつむぎ」— 一日のかけらを綴る記録帳。記録データはすべて端末内に保存されます。気象情報をオンにした場合のみ、天気取得のために位置情報をOpen-Meteoへ送信しますが、それ以外のデータが外部に送信されることはありません。</p>
+      <p class="hint">フィードバックやお問い合わせは <a href="https://github.com/lost-nd-xxx/itotsumugi-easy-diary" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline">GitHub</a> までお寄せください。</p>
     </div>
     </div><!-- /sheet-body -->
   </div>
@@ -526,7 +557,7 @@ const DEFAULT_PALETTE=[
 ].map(p=>({id:uid(),...p}));
 
 // ---------- 状態 ----------
-const S={ viewDate:new Date(), palette:[], genres:[], theme:"auto", reminderDays:7, lastBackup:null, dismissReminder:false, weekStart:0, calDate:new Date(), paletteOpen:{} };
+const S={ viewDate:new Date(), palette:[], genres:[], theme:"auto", reminderDays:7, lastBackup:null, dismissReminder:false, weekStart:0, calDate:new Date(), paletteOpen:{}, weatherConfig:{enabled:false,useCurrentLoc:true,fixedLoc:null,cache:null} };
 let deferredInstallPrompt=null;
 let editingId=null;
 const editSelected=new Set(); // 編集シートで選択中のパレット item.id
@@ -538,15 +569,31 @@ let viewMode="feed";
 const FEED_PAGE=10;
 let feedLimit=FEED_PAGE;
 // 絞り込み状態（両方空 = 絞り込みなし）
-const filter={ genres:new Set(), icons:new Set() };
-function filterActive(){ return filter.genres.size>0||filter.icons.size>0; }
-// 1件の entry が絞り込み条件に一致するか（OR判定）
+const filter={ genres:new Set(), icons:new Set(), weathers:new Set(), pressures:new Set() };
+function filterActive(){ return filter.genres.size>0||filter.icons.size>0||filter.weathers.size>0||filter.pressures.size>0; }
+// 1件の entry が絞り込み条件に一致するか
 function entryMatches(e){
   if(!filterActive()) return true;
-  return (e.icons||[]).some(ic=>
-    (filter.genres.size>0&&filter.genres.has(ic.genre))||
-    (filter.icons.size>0&&filter.icons.has(ic.emo))
-  );
+  let iconOk = true;
+  if(filter.genres.size>0 || filter.icons.size>0){
+    iconOk = (e.icons||[]).some(ic=>(filter.genres.size>0&&filter.genres.has(ic.genre))||(filter.icons.size>0&&filter.icons.has(ic.emo)));
+  }
+  let weatherOk = true;
+  if(filter.weathers.size>0 || filter.pressures.size>0){
+    if(!e.weather){
+      weatherOk = false;
+    } else {
+      const wGroup = Weather.getGroup(e.weather.code);
+      const wMatch = filter.weathers.size===0 || filter.weathers.has(wGroup);
+      const pMatch = filter.pressures.size===0 || (
+        filter.pressures.has(e.weather.pressureTrend) ||
+        (filter.pressures.has("up") && e.weather.pressureTrend==="rapid_up") ||
+        (filter.pressures.has("down") && e.weather.pressureTrend==="rapid_down")
+      );
+      weatherOk = wMatch && pMatch;
+    }
+  }
+  return iconOk && weatherOk;
 }
 
 // ---------- 日付ユーティリティ ----------
@@ -662,6 +709,19 @@ function makeEntryNode(e){
   const label=icons.map(ic=>ic.lbl).filter(Boolean).join("・");
   const singleWithNote=icons.length===1&&!!e.note;
   const expanded=icons.length>1||!!e.note;
+  
+  // 天気情報の組み立て
+  let weatherHtml = "";
+  if(e.weather){
+    const wInfo = Weather.getInfo(e.weather.code);
+    weatherHtml = `<div class="node-weather">
+      <span aria-label="天気">${wInfo.e}${wInfo.l}</span>
+      <span aria-label="気温">🌡${e.weather.temp}℃</span>
+      <span aria-label="湿度">💧${e.weather.humidity}%</span>
+      <span aria-label="気圧">気圧${Weather.getTrendIcon(e.weather.pressureTrend)}</span>
+    </div>`;
+  }
+
   if(singleWithNote){
     card.classList.add("expanded");
     card.innerHTML=`
@@ -670,7 +730,8 @@ function makeEntryNode(e){
         <span class="node-label" style="flex:1">${escapeHtml(label)}</span>
         <span class="node-time">${fmtTime(e.ts)}</span>
       </div>
-      <span class="node-note">${escapeHtml(e.note)}</span>`;
+      <span class="node-note">${escapeHtml(e.note)}</span>
+      ${weatherHtml}`;
   } else if(expanded){
     card.classList.add("expanded");
     card.innerHTML=`
@@ -679,11 +740,13 @@ function makeEntryNode(e){
         <span class="node-time">${fmtTime(e.ts)}</span>
       </div>
       ${label?`<div class="node-label">${escapeHtml(label)}</div>`:""}
-      ${e.note?`<span class="node-note">${escapeHtml(e.note)}</span>`:""}`;
+      ${e.note?`<span class="node-note">${escapeHtml(e.note)}</span>`:""}
+      ${weatherHtml}`;
   } else {
     card.innerHTML=`<span class="node-emos">${emos}</span>
       <span class="node-body">
         <span class="node-top"><span class="node-label">${escapeHtml(label)}</span><span class="node-time">${fmtTime(e.ts)}</span></span>
+        ${weatherHtml}
       </span>`;
   }
   card.addEventListener("click",()=>openEditor(e));
@@ -752,6 +815,94 @@ async function renderThread(){
 }
 function escapeHtml(s){return (s||"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
 
+// ---------- 気象情報API ----------
+const Weather = {
+  getInfo(code){
+    const map = {
+      0:{e:"☀️",l:"快晴"}, 1:{e:"🌤️",l:"晴れ"}, 2:{e:"⛅",l:"一部曇り"}, 3:{e:"☁️",l:"曇り"},
+      45:{e:"🌫️",l:"霧"}, 48:{e:"🌫️",l:"霧氷"},
+      51:{e:"☔",l:"小雨"}, 53:{e:"☔",l:"雨"}, 55:{e:"☔",l:"大雨"}, 56:{e:"☔",l:"着氷性の雨"}, 57:{e:"☔",l:"着氷性の大雨"},
+      61:{e:"☔",l:"小雨"}, 63:{e:"☔",l:"雨"}, 65:{e:"☔",l:"大雨"}, 66:{e:"☔",l:"着氷性の雨"}, 67:{e:"☔",l:"着氷性の大雨"},
+      71:{e:"❄️",l:"小雪"}, 73:{e:"❄️",l:"雪"}, 75:{e:"❄️",l:"大雪"}, 77:{e:"❄️",l:"細氷"},
+      80:{e:"☔",l:"にわか雨"}, 81:{e:"☔",l:"激しい雨"}, 82:{e:"☔",l:"猛烈な雨"},
+      85:{e:"❄️",l:"にわか雪"}, 86:{e:"❄️",l:"激しい雪"},
+      95:{e:"⛈️",l:"雷雨"}, 96:{e:"⛈️",l:"雷雨(ひょう)"}, 99:{e:"⛈️",l:"激しい雷雨"}
+    };
+    return map[code] || {e:"☁️",l:"不明"};
+  },
+  getGroup(code){
+    if([0,1,2].includes(code)) return "sunny";
+    if([3,45,48].includes(code)) return "cloudy";
+    if([51,53,55,56,57,61,63,65,66,67,80,81,82].includes(code)) return "rain";
+    if([71,73,75,77,85,86].includes(code)) return "snow";
+    if([95,96,99].includes(code)) return "storm";
+    return "cloudy";
+  },
+  getTrendIcon(trend){
+    if(trend==="rapid_up") return "⇈";
+    if(trend==="up") return "↗";
+    if(trend==="rapid_down") return "⇊";
+    if(trend==="down") return "↘";
+    return "➔";
+  },
+  async getLoc(){
+    if(!S.weatherConfig.useCurrentLoc && S.weatherConfig.fixedLoc) return S.weatherConfig.fixedLoc;
+    return new Promise((res,rej)=>{
+      navigator.geolocation.getCurrentPosition(
+        p=>res({lat:p.coords.latitude,lon:p.coords.longitude}),
+        e=>rej(e), {timeout:8000, maximumAge:60000}
+      );
+    });
+  },
+  async fetch(){
+    if(!S.weatherConfig.enabled) return null;
+    const now=Date.now();
+    // 15分キャッシュ
+    if(S.weatherConfig.cache && (now - S.weatherConfig.cache.ts < 15*60000)){
+      return S.weatherConfig.cache.data;
+    }
+    try{
+      const loc=await this.getLoc();
+      if(!loc) return null;
+      const res=await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${loc.lat}&longitude=${loc.lon}&current=temperature_2m,relative_humidity_2m,surface_pressure,weather_code&hourly=surface_pressure&timezone=auto&forecast_days=2`);
+      if(!res.ok) throw new Error("API error");
+      const data=await res.json();
+      
+      let trend = "stable";
+      if(data.current && data.hourly){
+        const curTime = new Date(data.current.time).getTime();
+        const pastTime = curTime - 3*3600000;
+        let pastPressure = null;
+        for(let i=0; i<data.hourly.time.length; i++){
+          if(new Date(data.hourly.time[i]).getTime() <= pastTime){
+            pastPressure = data.hourly.surface_pressure[i];
+          } else break; // time is sorted ascending in Open-Meteo
+        }
+        if(pastPressure !== null){
+          const diff = data.current.surface_pressure - pastPressure;
+          if(diff >= 2) trend = "rapid_up";
+          else if(diff >= 0.5) trend = "up";
+          else if(diff <= -2) trend = "rapid_down";
+          else if(diff <= -0.5) trend = "down";
+        }
+      }
+      
+      const wData = {
+        code: data.current.weather_code,
+        temp: Math.round(data.current.temperature_2m * 10) / 10,
+        humidity: data.current.relative_humidity_2m,
+        pressureTrend: trend
+      };
+      
+      S.weatherConfig.cache = { ts: now, data: wData };
+      return wData;
+    }catch(e){
+      console.warn("Weather fetch failed:", e);
+      return null;
+    }
+  }
+};
+
 // ---------- 記録（選択 → 確定） ----------
 // 詳細設定の日時既定。カレンダー等から「その日に追加」する場合に正午でセットする受け口。
 function defaultLogTs(){
@@ -772,7 +923,18 @@ async function commitEntry(){
   const tval=document.getElementById("detailTime").value;
   const ts=tval?new Date(tval).getTime():defaultLogTs();
   const note=document.getElementById("detailNote").value.trim();
-  await Store.addEntry({id:uid(),ts,icons,note});
+  
+  // 天気の取得
+  let weather = null;
+  if(S.weatherConfig.enabled){
+    const btn=document.getElementById("commitBtn");
+    const origHtml=btn.innerHTML;
+    btn.innerHTML=`<span class="commit-count" style="display:none"></span>⏳ 天気取得中...`;
+    weather = await Weather.fetch();
+    btn.innerHTML=origHtml;
+  }
+
+  await Store.addEntry({id:uid(),ts,icons,note,weather});
   // 選択と詳細設定をクリア
   selected.clear();
   renderPalette(); updateCommitBtn(); resetDetails();
@@ -826,7 +988,7 @@ function renderEditPicks(){
     if(hasSelected) det.open=true;
     const sum=document.createElement("summary"); sum.textContent=g.label;
     det.appendChild(sum);
-    const grid=document.createElement("div"); grid.className="pick-grid"; grid.style.cssText="margin:8px 0 4px; padding:0 10px";
+    const grid=document.createElement("div"); grid.className="genre-chips"; grid.style.cssText="margin:8px 0 4px; padding:0 10px";
     items.forEach(it=>grid.appendChild(makeChip(it)));
     det.appendChild(grid);
     wrap.appendChild(det);
@@ -834,7 +996,7 @@ function renderEditPicks(){
 
   const ungrouped=S.palette.filter(it=>!it.genre);
   if(ungrouped.length){
-    const grid=document.createElement("div"); grid.className="pick-grid"; grid.style.cssText="margin-top:8px";
+    const grid=document.createElement("div"); grid.className="genre-chips"; grid.style.cssText="margin-top:8px";
     ungrouped.forEach(it=>grid.appendChild(makeChip(it)));
     wrap.appendChild(grid);
   }
@@ -872,8 +1034,8 @@ function renderPalEdit(){
       <button class="mv dn" aria-label="下へ">↓</button>
       <button class="del" aria-label="削除">✕</button>`;
     const [emo,lbl]=row.querySelectorAll("input");
-    emo.addEventListener("input",()=>{S.palette[i].emo=emo.value; debounceSavePalette();});
-    lbl.addEventListener("input",()=>{S.palette[i].lbl=lbl.value; debounceSavePalette();});
+    emo.addEventListener("change",()=>{S.palette[i].emo=emo.value; savePalette();});
+    lbl.addEventListener("change",()=>{S.palette[i].lbl=lbl.value; savePalette();});
     row.querySelector(".up").addEventListener("click",e=>{e.stopPropagation(); movePalInGenre(it.id,-1);});
     row.querySelector(".dn").addEventListener("click",e=>{e.stopPropagation(); movePalInGenre(it.id,1);});
     row.querySelector(".del").addEventListener("click",e=>{e.stopPropagation(); S.palette.splice(i,1); savePalette();});
@@ -926,8 +1088,6 @@ function movePalInGenre(id,dir){
   [S.palette[ai],S.palette[bi]]=[S.palette[bi],S.palette[ai]];
   savePalette();
 }
-let _savePalTimer=null;
-function debounceSavePalette(){clearTimeout(_savePalTimer); _savePalTimer=setTimeout(()=>savePalette(),1500);}
 async function savePalette(){
   S.palette=S.palette.filter(p=>(p.emo&&p.emo.trim()));
   await Store.setMeta("palette",S.palette);
@@ -1007,7 +1167,7 @@ async function refreshPersist(){
 async function resetAll(){
   if(!await showConfirm("記録・パレット・設定をすべて削除します。この操作は取り消せません。","リセット実行","キャンセル")) return;
   await Store.clearAll();
-  Object.assign(S,{palette:[],genres:[],theme:"auto",reminderDays:7,lastBackup:null,dismissReminder:false,weekStart:0,paletteOpen:{}});
+  Object.assign(S,{palette:[],genres:[],theme:"auto",reminderDays:7,lastBackup:null,dismissReminder:false,weekStart:0,paletteOpen:{},weatherConfig:{enabled:false,useCurrentLoc:true,fixedLoc:null,cache:null}});
   S.genres=DEFAULT_GENRES.slice(); await Store.setMeta("genres",S.genres);
   S.palette=DEFAULT_PALETTE.slice(); await Store.setMeta("palette",S.palette);
   await Store.setMeta("schema",SCHEMA);
@@ -1057,7 +1217,22 @@ function openSettings(){
   document.querySelectorAll("#themeSeg button").forEach(b=>b.classList.toggle("on",b.dataset.t===S.theme));
   document.querySelectorAll("#weekSeg button").forEach(b=>b.classList.toggle("on",Number(b.dataset.w)===S.weekStart));
   document.getElementById("reminderDays").value=String(S.reminderDays);
+  
+  document.getElementById("weatherEnable").checked = S.weatherConfig.enabled;
+  document.querySelectorAll("#weatherLocSeg button").forEach(b=>b.classList.toggle("on",b.dataset.l===(S.weatherConfig.useCurrentLoc ? 'current' : 'fixed')));
+  updateWeatherSettingsUI();
+
   renderPalEdit(); refreshPersist(); openScrim("setScrim");
+}
+function updateWeatherSettingsUI(){
+  document.getElementById("weatherConfigArea").style.display = S.weatherConfig.enabled ? "block" : "none";
+  document.getElementById("weatherFixedArea").style.opacity = S.weatherConfig.useCurrentLoc ? "0.4" : "1";
+  document.getElementById("weatherSetFixedBtn").disabled = S.weatherConfig.useCurrentLoc;
+  if(S.weatherConfig.fixedLoc){
+    document.getElementById("weatherFixedLbl").textContent = `保存済み (${S.weatherConfig.fixedLoc.lat.toFixed(3)}, ${S.weatherConfig.fixedLoc.lon.toFixed(3)})`;
+  } else {
+    document.getElementById("weatherFixedLbl").textContent = "設定されていません";
+  }
 }
 
 // ---------- イベント結線 ----------
@@ -1111,11 +1286,64 @@ function wire(){
     document.querySelectorAll("#weekSeg button").forEach(x=>x.classList.toggle("on",x===b));
     renderCal();
   });
+
+  document.getElementById("weatherEnable").onchange=async e=>{
+    S.weatherConfig.enabled=e.target.checked;
+    await Store.setMeta("weatherConfig",S.weatherConfig);
+    updateWeatherSettingsUI();
+  };
+  document.querySelectorAll("#weatherLocSeg button").forEach(b=>{
+    b.onclick=async()=>{
+      S.weatherConfig.useCurrentLoc=(b.dataset.l==="current");
+      await Store.setMeta("weatherConfig",S.weatherConfig);
+      document.querySelectorAll("#weatherLocSeg button").forEach(x=>x.classList.toggle("on",x===b));
+      updateWeatherSettingsUI();
+    };
+  });
+  document.getElementById("weatherSetFixedBtn").onclick=async()=>{
+    const btn=document.getElementById("weatherSetFixedBtn");
+    const orig=btn.textContent;
+    btn.textContent="取得中..."; btn.disabled=true;
+    try{
+      const p = await new Promise((res,rej)=>navigator.geolocation.getCurrentPosition(res,rej,{timeout:8000}));
+      S.weatherConfig.fixedLoc={lat:p.coords.latitude,lon:p.coords.longitude};
+      await Store.setMeta("weatherConfig",S.weatherConfig);
+      toast("現在地を固定位置として保存しました");
+    }catch(e){
+      toast("位置情報を取得できませんでした");
+    }
+    btn.textContent=orig; btn.disabled=false;
+    updateWeatherSettingsUI();
+  };
 }
 // ---------- 絞り込み ----------
 function openFilter(){
   const body=document.getElementById("filterBody");
   body.innerHTML="";
+
+  // --- 気象情報 ---
+  const wLabel=document.createElement("div"); wLabel.className="filter-sec"; wLabel.textContent="気象情報";
+  body.appendChild(wLabel);
+  
+  const wGrid=document.createElement("div"); wGrid.className="filter-genre-row";
+  const wOpts=[{k:"sunny",l:"☀️晴れ"},{k:"cloudy",l:"☁️曇り"},{k:"rain",l:"☔雨"},{k:"snow",l:"❄️雪"},{k:"storm",l:"⛈️雷雨"}];
+  wOpts.forEach(o=>{
+    const b=document.createElement("button"); b.className="filter-genre"+(filter.weathers.has(o.k)?" sel":""); b.textContent=o.l;
+    b.addEventListener("click",()=>{ filter.weathers.has(o.k)?filter.weathers.delete(o.k):filter.weathers.add(o.k); b.classList.toggle("sel"); });
+    wGrid.appendChild(b);
+  });
+  body.appendChild(wGrid);
+  
+  const pGrid=document.createElement("div"); pGrid.className="filter-genre-row"; pGrid.style.marginTop="8px";
+  const pOpts=[{k:"up",l:"↗上昇"},{k:"stable",l:"➔安定"},{k:"down",l:"↘低下"}];
+  pOpts.forEach(o=>{
+    const b=document.createElement("button"); b.className="filter-genre"+(filter.pressures.has(o.k)?" sel":""); b.textContent=o.l;
+    b.addEventListener("click",()=>{ filter.pressures.has(o.k)?filter.pressures.delete(o.k):filter.pressures.add(o.k); b.classList.toggle("sel"); });
+    pGrid.appendChild(b);
+  });
+  body.appendChild(pGrid);
+
+  body.appendChild(document.createElement("hr")).className="filter-hr";
 
   // ジャンル選択行
   const genreLabel=document.createElement("div"); genreLabel.className="filter-sec"; genreLabel.textContent="ジャンル";
@@ -1133,17 +1361,23 @@ function openFilter(){
   });
   body.appendChild(genreRow);
 
+  body.appendChild(document.createElement("hr")).className="filter-hr";
+
   // 個別アイコン選択（ジャンルごとにセクション）
   const iconLabel=document.createElement("div"); iconLabel.className="filter-sec"; iconLabel.textContent="個別アイコン";
   body.appendChild(iconLabel);
   S.genres.forEach(g=>{
     const items=S.palette.filter(p=>p.genre===g.key);
     if(!items.length) return;
-    const secLabel=document.createElement("div");
-    secLabel.style.cssText="font-size:11.5px;color:var(--muted);margin:8px 0 4px;";
-    secLabel.textContent=g.label;
-    body.appendChild(secLabel);
+    
+    const det=document.createElement("details"); det.className="genre-details";
+    const sum=document.createElement("summary"); sum.textContent=g.label;
+    det.appendChild(sum);
+    // 1つでも選択されていたら開いておく
+    if(items.some(it=>filter.icons.has(it.emo))) det.open=true;
+
     const grid=document.createElement("div"); grid.className="filter-icon-grid";
+    grid.style.cssText="padding:6px 10px 10px";
     items.forEach(it=>{
       const b=document.createElement("button");
       b.className="chip"+(filter.icons.has(it.emo)?" sel":"");
@@ -1154,7 +1388,8 @@ function openFilter(){
       });
       grid.appendChild(b);
     });
-    body.appendChild(grid);
+    det.appendChild(grid);
+    body.appendChild(det);
   });
 
   openScrim("filterScrim");
@@ -1168,7 +1403,7 @@ async function applyFilter(){
 }
 
 function clearFilter(){
-  filter.genres.clear(); filter.icons.clear();
+  filter.genres.clear(); filter.icons.clear(); filter.weathers.clear(); filter.pressures.clear();
   // シート内の sel を外す
   document.querySelectorAll("#filterBody .sel").forEach(b=>b.classList.remove("sel"));
 }
@@ -1185,7 +1420,7 @@ function updateFilterBadge(){
     if(!filterActive()) return;
     const badge=document.createElement("span"); badge.className="filter-badge";
     badge.textContent="絞り込み中 ✕";
-    badge.addEventListener("click",async()=>{ filter.genres.clear(); filter.icons.clear(); updateFilterBadge(); feedLimit=FEED_PAGE; await refreshViews(); });
+    badge.addEventListener("click",async()=>{ filter.genres.clear(); filter.icons.clear(); filter.weathers.clear(); filter.pressures.clear(); updateFilterBadge(); feedLimit=FEED_PAGE; await refreshViews(); });
     head.appendChild(badge);
   });
 }
@@ -1372,6 +1607,7 @@ async function boot(){
     S.paletteOpen={};
     if(S.genres.length) S.paletteOpen[S.genres[0].key]=true;
   }
+  S.weatherConfig=await Store.getMeta("weatherConfig", {enabled:false,useCurrentLoc:true,fixedLoc:null,cache:null});
   applyTheme(); wire();
   renderPalette(); updateCommitBtn(); resetDetails();
   showFeed(); await renderFeed(); renderReminder();

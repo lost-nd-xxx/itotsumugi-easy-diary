@@ -7,14 +7,16 @@
 
 ## 1. プロダクト概要
 一日のかけらをアイコンで簡易記録する日記 PWA。Android Chrome で「ホーム画面に追加」して使う。
-- 完全無料・広告なし・**外部送信なし**（データは端末内のみ）
+- 完全無料・広告なし・**外部送信なし**（データは端末内のみ。ただし気象情報記録をONにした場合のみ、天気取得のため位置情報を Open-Meteo へ送信）
 - 1日に何度でも記録、複数アイコン選択、過去日にも記録可
 - 記録パレット（アイコン＋ラベル）はユーザーが編集可能
+- 気象情報の記録（任意・OFF既定）：[Open-Meteo](https://open-meteo.com/) API から天気・気温・湿度・気圧を取得し記録に添付
 
 ## 2. 技術スタック / 制約（変更しない前提）
 - **単一 `index.html`**（HTML/CSS/JS 全部入り）＋ `manifest.webmanifest` ＋ `sw.js` ＋ アイコン PNG。
 - 保存は **IndexedDB**。`navigator.storage.persist()` で消えにくくする。
 - **ローカルのみ**（Drive 等は使わない）。ただし保存処理は `Store` オブジェクトに集約し、将来差し替え可能にしてある。**この抽象化は維持すること。**
+- **データは暗号化しない**（意図的な設計判断、変更しない前提）。理由：(1) 書き出した JSON を自分で分析・加工する用途（Excel/Python 等）と暗号化は相性が悪い、(2) 復号キー管理という新たな運用負担を避ける。共有端末で使う場合の懸念は README に明記済み。
 - Android の Web では `showSaveFilePicker` 等が使えないため、バックアップは **JSON 書き出し／読み込み（手動）** で行う設計。これは前提として動かさない。
 - PWA 機能（インストール・永続化・SW）は **HTTPS か localhost が必須**。`file://` 不可。
 - 依存ライブラリなし（バニラ JS）。この方針を維持。
@@ -33,7 +35,10 @@
 ## 4. データモデルと Store API
 
 ```js
-// entry: { id, ts(number ms), icons:[ {emo, lbl, genre} ], note }
+// entry: { id, ts(number ms), icons:[ {emo, lbl, genre} ], note, weather }
+// weather: { code, temp, humidity, pressureTrend } | null
+//   code: Open-Meteo の weather_code（Weather.getInfo/getGroup で絵文字・ラベル・グループに変換）
+//   pressureTrend: "rapid_up" | "up" | "stable" | "down" | "rapid_down"（直近3時間の気圧変化から算出）
 // palette item: { id, emo, lbl, genre }   // genre: "mood" | "health" | "life"
 // meta.genres: [ {key, label}, ... ]      // 既定 = mood/health/life の3件
 // meta.schema: 2                          // マイグレーション管理
@@ -41,7 +46,10 @@
 // meta.theme: "auto"|"light"|"dark"
 // meta.reminderDays: number
 // meta.lastBackup: number(ms)
+// meta.weatherConfig: { enabled:boolean, useCurrentLoc:boolean, fixedLoc:{lat,lon}|null, cache:{ts,data}|null }
 ```
+
+**気象情報（Open-Meteo 連携）**：設定で ON にすると、記録作成時に現在地（または `fixedLoc` に保存した固定地点）の天気・気温・湿度・気圧を [Open-Meteo](https://open-meteo.com/) の無料APIから取得し、`entry.weather` として記録に添付する。既定は OFF。取得結果は15分キャッシュ（`weatherConfig.cache`）。位置情報・APIリクエストは ON の場合のみ発生し、これが本アプリで唯一の外部送信。ロジックは `index.html` 内の `Weather` オブジェクトに集約。
 
 Store のメソッド（このインターフェースは維持）:
 `init / addEntry / putEntry / deleteEntry / entriesInRange(startMs,endMs) / allEntries / clearAll / getMeta(k,fb) / setMeta(k,v)`
@@ -78,11 +86,12 @@ Store のメソッド（このインターフェースは維持）:
 - 「日時・メモ」アコーディオンで任意日時・メモを指定可能。
 
 ### 絞り込みシート
-- ジャンルチェック＋個別アイコン選択（`.chip`）。OR 判定。
+- ジャンルチェック＋個別アイコン選択（`.chip`）＋天気グループ・気圧トレンドの絞り込み。OR 判定。
 - バッジはタブバーの🔍アイコン右上のドット（`::after` 疑似要素）。
 
 ### 設定シート
 - テーマ・週の始まり・記録パレット（ジャンルアコーディオン、↑↓並べ替え・削除・追加）。
+- 気象情報の記録（ON/OFF・現在地／固定地点の切り替え・固定地点の登録）。
 - データ（書き出し・読み込み・バックアップ催促間隔・永続化依頼）。
 - 全データリセット。
 
@@ -109,4 +118,5 @@ Store のメソッド（このインターフェースは維持）:
 - アプリ更新時は `sw.js` の `CACHE = "itotsumugi-vN"` の版番号を上げる（旧キャッシュ破棄）。
 - アイコン差し替えは `icon-*.png` を同名で。
 - 配信は HTTPS（自サイト FTP か GitHub Pages）。
+- 気象情報は [Open-Meteo](https://open-meteo.com/) の無料APIを利用（APIキー不要）。クレジット表記を設定画面内に維持すること。
 - 著作権：発想（アイコン日記）は保護対象外。素材・コードは自作のものを使う（他アプリの素材/コード/固有デザインの流用はしない）。
