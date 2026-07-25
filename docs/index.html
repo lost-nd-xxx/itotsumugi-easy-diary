@@ -568,9 +568,9 @@ let viewMode="feed";
 // フィードのページング（初期10件、もっと見るで +10）
 const FEED_PAGE=10;
 let feedLimit=FEED_PAGE;
-// 絞り込み状態（両方空 = 絞り込みなし）
-const filter={ genres:new Set(), icons:new Set(), weathers:new Set(), pressures:new Set() };
-function filterActive(){ return filter.genres.size>0||filter.icons.size>0||filter.weathers.size>0||filter.pressures.size>0; }
+// 絞り込み状態（すべて空/OFF = 絞り込みなし）
+const filter={ genres:new Set(), icons:new Set(), weathers:new Set(), pressures:new Set(), hasNote:false, noteQuery:"" };
+function filterActive(){ return filter.genres.size>0||filter.icons.size>0||filter.weathers.size>0||filter.pressures.size>0||filter.hasNote||filter.noteQuery.length>0; }
 // 1件の entry が絞り込み条件に一致するか
 function entryMatches(e){
   if(!filterActive()) return true;
@@ -593,7 +593,15 @@ function entryMatches(e){
       weatherOk = wMatch && pMatch;
     }
   }
-  return iconOk && weatherOk;
+  let noteOk = true;
+  if(filter.hasNote || filter.noteQuery.length>0){
+    const note=(e.note||"").trim();
+    if(filter.hasNote && !note) noteOk=false;
+    if(noteOk && filter.noteQuery.length>0){
+      noteOk = note.toLowerCase().includes(filter.noteQuery.toLowerCase());
+    }
+  }
+  return iconOk && weatherOk && noteOk;
 }
 
 // ---------- 日付ユーティリティ ----------
@@ -1321,6 +1329,29 @@ function openFilter(){
   const body=document.getElementById("filterBody");
   body.innerHTML="";
 
+  // --- メモ ---
+  const noteLabel=document.createElement("div"); noteLabel.className="filter-sec"; noteLabel.textContent="メモ";
+  body.appendChild(noteLabel);
+
+  const noteToggleRow=document.createElement("label");
+  noteToggleRow.style.cssText="display:flex;align-items:center;gap:10px;font-size:14px;color:var(--ink);cursor:pointer;margin:6px 0 10px";
+  const noteToggle=document.createElement("input");
+  noteToggle.type="checkbox"; noteToggle.className="switch"; noteToggle.checked=filter.hasNote;
+  noteToggle.addEventListener("change",()=>{ filter.hasNote=noteToggle.checked; });
+  const noteToggleText=document.createElement("span"); noteToggleText.textContent="メモがある記録のみ";
+  noteToggleRow.appendChild(noteToggle); noteToggleRow.appendChild(noteToggleText);
+  body.appendChild(noteToggleRow);
+
+  const noteField=document.createElement("div"); noteField.className="field"; noteField.style.marginBottom="4px";
+  const noteInput=document.createElement("input");
+  noteInput.type="text"; noteInput.placeholder="メモを検索（部分一致）"; noteInput.value=filter.noteQuery;
+  noteInput.setAttribute("aria-label","メモを検索");
+  noteInput.addEventListener("input",()=>{ filter.noteQuery=noteInput.value; });
+  noteField.appendChild(noteInput);
+  body.appendChild(noteField);
+
+  body.appendChild(document.createElement("hr")).className="filter-hr";
+
   // --- 気象情報 ---
   const wLabel=document.createElement("div"); wLabel.className="filter-sec"; wLabel.textContent="気象情報";
   body.appendChild(wLabel);
@@ -1404,8 +1435,12 @@ async function applyFilter(){
 
 function clearFilter(){
   filter.genres.clear(); filter.icons.clear(); filter.weathers.clear(); filter.pressures.clear();
+  filter.hasNote=false; filter.noteQuery="";
   // シート内の sel を外す
   document.querySelectorAll("#filterBody .sel").forEach(b=>b.classList.remove("sel"));
+  // メモ欄の見た目もリセット
+  const nt=document.querySelector("#filterBody .switch"); if(nt) nt.checked=false;
+  const nq=document.querySelector('#filterBody input[type="text"]'); if(nq) nq.value="";
 }
 
 // フィード/カレンダー見出しの絞り込みバッジを更新
@@ -1420,7 +1455,7 @@ function updateFilterBadge(){
     if(!filterActive()) return;
     const badge=document.createElement("span"); badge.className="filter-badge";
     badge.textContent="絞り込み中 ✕";
-    badge.addEventListener("click",async()=>{ filter.genres.clear(); filter.icons.clear(); filter.weathers.clear(); filter.pressures.clear(); updateFilterBadge(); feedLimit=FEED_PAGE; await refreshViews(); });
+    badge.addEventListener("click",async()=>{ filter.genres.clear(); filter.icons.clear(); filter.weathers.clear(); filter.pressures.clear(); filter.hasNote=false; filter.noteQuery=""; updateFilterBadge(); feedLimit=FEED_PAGE; await refreshViews(); });
     head.appendChild(badge);
   });
 }

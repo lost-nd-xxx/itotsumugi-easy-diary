@@ -1,7 +1,7 @@
 /* いとつむぎ — service worker
    アプリ本体をキャッシュしてオフラインでも起動できるようにする。
    アプリを更新したら CACHE の版番号を上げること。 */
-const CACHE = "itotsumugi-v4";
+const CACHE = "itotsumugi-v5";
 const ASSETS = [
   "./",
   "./index.html",
