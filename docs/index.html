@@ -414,6 +414,7 @@
           <button class="btn btn-ghost" id="weatherSetFixedBtn" style="padding:6px 12px; font-size:12px; margin-top:6px; width:auto; min-width:120px">現在地から設定</button>
         </div>
       </div>
+      <p class="hint" style="margin-top:10px">天気はその場で記録したときの情報です。過去や未来の日時を指定した記録・日時を変更した記録には付きません。</p>
       <p class="hint" style="margin-top:10px">Weather data by <a href="https://open-meteo.com/" target="_blank" rel="noopener" style="color:inherit">Open-Meteo.com</a>, licensed under <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener" style="color:inherit">CC BY 4.0</a>. 気圧の傾向は取得データを元にアプリ側で独自に算出しています。</p>
     </div>
 
@@ -560,6 +561,8 @@ const DEFAULT_PALETTE=[
 const S={ viewDate:new Date(), palette:[], genres:[], theme:"auto", reminderDays:7, lastBackup:null, dismissReminder:false, weekStart:0, calDate:new Date(), paletteOpen:{}, weatherConfig:{enabled:false,useCurrentLoc:true,fixedLoc:null,cache:null} };
 let deferredInstallPrompt=null;
 let editingId=null;
+let editingWeather=null;   // 編集開始時の天気を保持（日時を変えなければ維持する）
+let editingTs=null;        // 編集開始時の日時（変更検知用）
 const editSelected=new Set(); // 編集シートで選択中のパレット item.id
 // 記録の選択状態（パレット項目 id の集合）。記録ボタン押下で1件に確定する。
 const selected=new Set();
@@ -824,7 +827,13 @@ async function renderThread(){
 function escapeHtml(s){return (s||"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
 
 // ---------- 気象情報API ----------
+// 「現在」とみなす許容幅(ms)。入力欄が分単位のため、また記録操作中の経過時間を吸収する。
+const WEATHER_NOW_TOLERANCE = 10*60000;
 const Weather = {
+  // 天気は「記録したその瞬間の実感」に紐づく情報のため、現在以外の日時には付けない。
+  // 過去の天気は取得可能だが、当時の位置が分からず「日時は正しいが場所は誤り」に
+  // なりうるため、追随はしない方針（未来の予報も同様に付けない）。
+  isNow(ts){ return Math.abs(ts - Date.now()) <= WEATHER_NOW_TOLERANCE; },
   getInfo(code){
     const map = {
       0:{e:"☀️",l:"快晴"}, 1:{e:"🌤️",l:"晴れ"}, 2:{e:"⛅",l:"一部曇り"}, 3:{e:"☁️",l:"曇り"},
@@ -932,9 +941,9 @@ async function commitEntry(){
   const ts=tval?new Date(tval).getTime():defaultLogTs();
   const note=document.getElementById("detailNote").value.trim();
   
-  // 天気の取得
+  // 天気の取得（現在の日時で記録する場合のみ。過去日時では位置が特定できないため付けない）
   let weather = null;
-  if(S.weatherConfig.enabled){
+  if(S.weatherConfig.enabled && Weather.isNow(ts)){
     const btn=document.getElementById("commitBtn");
     const origHtml=btn.innerHTML;
     btn.innerHTML=`<span class="commit-count" style="display:none"></span>⏳ 天気取得中...`;
@@ -962,6 +971,8 @@ async function refreshViews(){
 // ---------- 編集シート ----------
 function openEditor(e){
   editingId=e.id;
+  editingWeather=e.weather??null;
+  editingTs=e.ts;
   editSelected.clear();
   // 記録済みアイコンのうちパレットに存在するものを選択状態に復元
   const existingEmos=new Set((e.icons||[]).map(ic=>ic.emo));
@@ -1017,8 +1028,14 @@ async function saveEdit(){
   const tval=document.getElementById("editTime").value;
   const note=document.getElementById("editNote").value.trim();
   const ts=tval?new Date(tval).getTime():Date.now();
-  await Store.putEntry({id:editingId,ts,icons,note});
-  closeScrim("editScrim"); toast("更新しました");
+  // 日時を変更した場合、記録時の天気は実態と合わなくなるため破棄する（取り直しはしない）。
+  // 入力欄は分単位のため、元の ts の秒以下を無視して比較する。
+  const tsChanged=Math.floor(ts/60000)!==Math.floor(editingTs/60000);
+  const weather=tsChanged?null:editingWeather;
+  await Store.putEntry({id:editingId,ts,icons,note,weather});
+  closeScrim("editScrim");
+  // トーストは1つしか表示できないため、天気を落とした場合はその旨をまとめて伝える
+  toast(tsChanged&&editingWeather ? "更新しました（日時変更のため天気は削除）" : "更新しました");
   await refreshViews();
 }
 function matchLabel(emo){const f=S.palette.find(p=>p.emo===emo);return f?f.lbl:"記録";}
