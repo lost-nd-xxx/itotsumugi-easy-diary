@@ -369,6 +369,7 @@
   <div class="sheet confirm-sheet" role="dialog" aria-modal="true">
     <p id="confirmMsg" class="confirm-msg"></p>
     <div class="actions">
+      <button class="btn btn-ghost" id="confirmAbort" hidden>中止</button>
       <button class="btn btn-ghost" id="confirmCancel">キャンセル</button>
       <button class="btn btn-danger" id="confirmOk">削除</button>
     </div>
@@ -564,6 +565,7 @@ let editingId=null;
 let editingWeather=null;   // 編集開始時の天気を保持（日時を変えなければ維持する）
 let editingTs=null;        // 編集開始時の日時（変更検知用）
 const editSelected=new Set(); // 編集シートで選択中のパレット item.id
+let editOriginal=new Map(), editOrphans=[]; // 記録時のアイコン内容／パレットに対応がない項目
 // 記録の選択状態（パレット項目 id の集合）。記録ボタン押下で1件に確定する。
 const selected=new Set();
 // 画面モード："feed"=紡いだ糸（全日横断ホーム） / "day"=その日ビュー / "cal"=カレンダー
@@ -974,9 +976,17 @@ function openEditor(e){
   editingWeather=e.weather??null;
   editingTs=e.ts;
   editSelected.clear();
-  // 記録済みアイコンのうちパレットに存在するものを選択状態に復元
-  const existingEmos=new Set((e.icons||[]).map(ic=>ic.emo));
-  S.palette.forEach(it=>{ if(existingEmos.has(it.emo)) editSelected.add(it.id); });
+  // 記録済みアイコンを絵文字とラベルの一致でパレットに対応づける（1件につき1項目）。
+  // 対応がないもの（削除・改名した項目）は記録側の内容のまま残す。
+  editOriginal=new Map(); editOrphans=[];
+  (e.icons||[]).forEach((ic,i)=>{
+    const same=p=>p.emo===ic.emo&&p.lbl===ic.lbl&&!editOriginal.has(p.id);
+    const hit=S.palette.find(p=>same(p)&&(p.genre??null)===(ic.genre??null))||S.palette.find(same);
+    const id=hit?hit.id:"orphan-"+i;
+    if(!hit) editOrphans.push({id,emo:ic.emo,lbl:ic.lbl,genre:ic.genre??null});
+    editOriginal.set(id,ic);
+    editSelected.add(id);
+  });
   document.getElementById("editTime").value=localInputValue(e.ts);
   document.getElementById("editNote").value=e.note||"";
   renderEditPicks();
@@ -1019,11 +1029,18 @@ function renderEditPicks(){
     ungrouped.forEach(it=>grid.appendChild(makeChip(it)));
     wrap.appendChild(grid);
   }
+
+  if(editOrphans.length){
+    const grid=document.createElement("div"); grid.className="genre-chips"; grid.style.cssText="margin-top:8px";
+    editOrphans.forEach(it=>grid.appendChild(makeChip(it)));
+    wrap.appendChild(grid);
+  }
 }
 async function saveEdit(){
-  const icons=S.palette
+  // もともと記録にあったアイコンは、記録時の内容（スナップショット）を保つ
+  const icons=[...S.palette, ...editOrphans]
     .filter(it=>editSelected.has(it.id))
-    .map(it=>({emo:it.emo, lbl:it.lbl, genre:it.genre??null}));
+    .map(it=>{ const s=editOriginal.get(it.id)||it; return {emo:s.emo, lbl:s.lbl, genre:s.genre??null}; });
   if(!icons.length){ toast("アイコンを1つ以上選んでください"); return; }
   const tval=document.getElementById("editTime").value;
   const note=document.getElementById("editNote").value.trim();
@@ -1149,10 +1166,18 @@ async function exportJSON(){
   S.dismissReminder=true; renderReminder(); toast("書き出しました");
 }
 function pickImport(){ document.getElementById("importFile").click(); }
+// 読み込んだ天気は画面にそのまま差し込まれるため、数値と既知の傾向値だけを通す
+function sanitizeWeather(w){
+  if(!w||typeof w!=="object") return null;
+  if(![w.code,w.temp,w.humidity].every(Number.isFinite)) return null;
+  const trends=["rapid_up","up","stable","down","rapid_down"];
+  return {code:w.code,temp:w.temp,humidity:w.humidity,pressureTrend:trends.includes(w.pressureTrend)?w.pressureTrend:"stable"};
+}
 async function doImport(file){
   let data; try{ data=JSON.parse(await file.text()); }catch(e){ toast("読み込めませんでした（JSON形式ではないようです）"); return; }
   if(!data||!Array.isArray(data.entries)){ toast("このファイルには記録が見つかりませんでした"); return; }
-  const merge=await showConfirm("既存データをどうしますか？","追加して取り込む","全て置き換える");
+  const merge=await showConfirm("既存データをどうしますか？","追加して取り込む","全て置き換える","中止");
+  if(merge===null) return;
   const mode=merge?"merge":"replace";
   if(mode==="replace") await Store.clearEntries();
   let existing=new Set((await Store.allEntries()).map(e=>e.id));
@@ -1163,7 +1188,7 @@ async function doImport(file){
     let icons;
     if(Array.isArray(e.icons)) icons=e.icons.map(ic=>({emo:ic.emo||"·",lbl:ic.lbl||"記録",genre:ic.genre??null}));
     else icons=[{emo:e.emo||"·",lbl:e.lbl||"記録",genre:null}];
-    const rec={id:e.id||uid(),ts:Number(e.ts),icons,note:e.note||""};
+    const rec={id:e.id||uid(),ts:Number(e.ts),icons,note:e.note||"",weather:sanitizeWeather(e.weather)};
     if(mode==="merge"&&existing.has(rec.id)) continue;
     await Store.putEntry(rec); n++;
   }
@@ -1216,24 +1241,41 @@ document.querySelectorAll(".scrim").forEach(s=>{
 
 // アプリ内確認ダイアログ（confirm()の代替）
 // okLabel/cancelLabel を省略すると「削除」「キャンセル」
-function showConfirm(msg, okLabel="削除", cancelLabel="キャンセル"){
+// 戻り値: ok=true / cancel=false / 中止ボタン・背景タップ=null
+// abortLabel は、cancel 側も処理を進める場合（読み込みの「全て置き換える」）に指定する
+function showConfirm(msg, okLabel="削除", cancelLabel="キャンセル", abortLabel=null){
   return new Promise(resolve=>{
     document.getElementById("confirmMsg").textContent=msg;
     const ok=document.getElementById("confirmOk");
     const cancel=document.getElementById("confirmCancel");
+    const abort=document.getElementById("confirmAbort");
+    const scrim=document.getElementById("confirmScrim");
     ok.textContent=okLabel;
     cancel.textContent=cancelLabel;
+    abort.textContent=abortLabel||"";
+    abort.hidden=!abortLabel;
     openScrim("confirmScrim");
     const done=(result)=>{
       closeScrim("confirmScrim");
       ok.removeEventListener("click",onOk);
       cancel.removeEventListener("click",onCancel);
+      abort.removeEventListener("click",onAbort);
+      scrim.removeEventListener("mousedown",onDown);
+      scrim.removeEventListener("click",onBackground);
       resolve(result);
     };
     const onOk=()=>done(true);
     const onCancel=()=>done(false);
+    const onAbort=()=>done(null);
+    // 背景タップで閉じた場合もリスナーを外す（残ると次の確認操作でこの処理が動いてしまう）
+    let downOnScrim=false;
+    const onDown=e=>{downOnScrim=(e.target===scrim);};
+    const onBackground=e=>{if(e.target===scrim&&downOnScrim) done(null);};
     ok.addEventListener("click",onOk);
     cancel.addEventListener("click",onCancel);
+    abort.addEventListener("click",onAbort);
+    scrim.addEventListener("mousedown",onDown);
+    scrim.addEventListener("click",onBackground);
   });
 }
 

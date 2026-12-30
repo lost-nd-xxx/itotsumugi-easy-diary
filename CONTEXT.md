@@ -64,7 +64,7 @@ Store のメソッド（このインターフェースは維持）:
 - 完了後 `meta.schema = 2` を保存。
 
 **書き出し JSON（v2）**：`version:2`、`palette`、`genres`、`entries`（icons[]）、`settings`（theme / reminderDays / weekStart）。UI 状態（アコーディオン開閉など）は含めない。
-**読み込み**：v1・v2 両対応。マージ（id 重複スキップ）／全置換は確認ダイアログで選択。
+**読み込み**：v1・v2 両対応。マージ（id 重複スキップ）／全置換／中止は確認ダイアログで選択（背景タップも中止）。`weather` も取り込む（数値と既知の傾向値のみ）。
 
 ---
 
